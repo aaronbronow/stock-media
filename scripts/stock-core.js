@@ -24,6 +24,7 @@ const { execSync, spawnSync } = require("child_process");
 const CONFIG_PATH = path.join(__dirname, "..", "config", "providers.json");
 const CACHE_DIR = path.join(os.homedir(), ".gemini", "cache");
 const CACHE_FILE = path.join(CACHE_DIR, "stock-media-keys.json");
+const VAULT_CONFIG_FILE = path.join(CACHE_DIR, "stock-media-vault.json");
 const USER_AGENT = "Antigravity-StockMedia-Skill/1.0 (https://github.com/google-deepmind)";
 
 function loadProvidersConfig() {
@@ -1657,11 +1658,254 @@ async function downloadStockMedia(options = {}) {
   };
 }
 
+// ============================================================================
+// AUDIO VAULT PERSISTENCE (Local or Remote SSH NAS + catalog.json sync)
+// ============================================================================
+
+function readVaultConfig() {
+  if (!fs.existsSync(VAULT_CONFIG_FILE)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(VAULT_CONFIG_FILE, "utf8"));
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeVaultConfig(cfg) {
+  if (!fs.existsSync(CACHE_DIR)) {
+    fs.mkdirSync(CACHE_DIR, { recursive: true, mode: 0o700 });
+  }
+  const payload = {
+    updatedAt: new Date().toISOString(),
+    mode: cfg.sshHost ? "ssh" : "local",
+    sshHost: cfg.sshHost || null,
+    remotePath: cfg.remotePath || null,
+    localPath: cfg.localPath || null,
+  };
+  fs.writeFileSync(VAULT_CONFIG_FILE, JSON.stringify(payload, null, 2) + "\n", {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  return payload;
+}
+
+function inferVaultGroup(categorySlug) {
+  const slug = String(categorySlug || "").replace(/^\/+|\/+$/g, "");
+  if (slug.startsWith("field-recordings")) return "Field Recordings";
+  if (slug.startsWith("sfx")) return "SFX";
+  if (slug.startsWith("cassette-rips")) return "Cassette Rips";
+  if (slug.includes("synth-stabs")) return "Synth Stabs";
+  if (slug.includes("ambient-piano")) return "Ambient Piano";
+  if (slug.includes("scifi-tomorrowland")) return "Sci-Fi Tomorrowland";
+  if (slug.includes("industrial-beats")) return "Industrial Beats";
+  return "Audio Stems";
+}
+
+function shellEscapeSingle(str) {
+  return `'${String(str).replace(/'/g, "'\\''")}'`;
+}
+
+async function saveAudioToVault(options = {}) {
+  const vault = options.vault || readVaultConfig();
+  if (!vault || (!vault.sshHost && !vault.localPath)) {
+    throw new Error(
+      "No audio vault configured. Run: stock-cli.js set-vault --ssh <host> --path <remote_sounds_path> (or --local <path>)"
+    );
+  }
+
+  const categorySlug = String(options.category || "stems/misc")
+    .replace(/\\/g, "/")
+    .replace(/^\/+|\/+$/g, "");
+  const metadata = options.metadata || null;
+  const url = options.url || metadata?.downloadUrl;
+  if (!url) {
+    throw new Error("A direct 'url' (or search metadata with downloadUrl) is required.");
+  }
+
+  // Download into a temporary staging dir first
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "stock-media-vault-"));
+  try {
+    const dl = await downloadStockMedia({
+      url,
+      outputDir: tmpDir,
+      filename: options.filename || null,
+      metadata: metadata
+        ? {
+            ...metadata,
+            vaultGroup: options.group || inferVaultGroup(categorySlug),
+            vaultCategory: options.label || categorySlug.split("/").pop(),
+            vaultSlug: categorySlug,
+          }
+        : null,
+      saveMetadata: true,
+    });
+
+    const fileName = path.basename(dl.outputPath);
+    const metaFileName = dl.metaFilePath ? path.basename(dl.metaFilePath) : null;
+
+    if (vault.mode === "ssh" && vault.sshHost && vault.remotePath) {
+      const remoteBase = vault.remotePath.replace(/\/+$/, "");
+      const remoteDir = `${remoteBase}/${categorySlug}`;
+      const remoteFile = `${remoteDir}/${fileName}`;
+      const remoteMeta = metaFileName ? `${remoteDir}/${metaFileName}` : null;
+
+      // 1. Ensure remote category dir exists and stream file + .meta.json via tar | ssh
+      const mkdirCmd = `mkdir -p ${shellEscapeSingle(remoteDir)} && tar -xf - -C ${shellEscapeSingle(remoteDir)}`;
+      const tarProc = spawnSync("tar", ["-C", tmpDir, "-cf", "-", "."], {
+        maxBuffer: 100 * 1024 * 1024,
+      });
+      if (tarProc.status !== 0) {
+        throw new Error(`Local tar failed: ${tarProc.stderr?.toString("utf8") || "unknown error"}`);
+      }
+
+      const sshPush = spawnSync(
+        "ssh",
+        ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", vault.sshHost, mkdirCmd],
+        {
+          input: tarProc.stdout,
+          encoding: "utf8",
+        }
+      );
+      if (sshPush.status !== 0) {
+        throw new Error(`SSH upload to ${vault.sshHost} failed: ${sshPush.stderr || sshPush.stdout}`);
+      }
+
+      // 2. Read remote catalog.json, upsert entry, and write back
+      const catalogRemote = `${remoteBase}/catalog.json`;
+      const readCat = spawnSync(
+        "ssh",
+        ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", vault.sshHost, `cat ${shellEscapeSingle(catalogRemote)} 2>/dev/null || true`],
+        { encoding: "utf8" }
+      );
+      let catalog = { updatedAt: "", rootPath: remoteBase, totalSamples: 0, samples: [] };
+      if (readCat.status === 0 && readCat.stdout.trim()) {
+        try {
+          catalog = JSON.parse(readCat.stdout);
+        } catch (_) {}
+      }
+      if (!Array.isArray(catalog.samples)) catalog.samples = [];
+
+      const entry = {
+        id: metadata?.id || `audio:${fileName}`,
+        group: options.group || inferVaultGroup(categorySlug),
+        category: options.label || categorySlug.split("/").pop(),
+        slug: categorySlug,
+        title: metadata?.title || fileName,
+        author: metadata?.author || "Unknown",
+        license: metadata?.license || "Creative Commons",
+        licenseCode: metadata?.licenseCode || "cc",
+        duration: metadata?.duration ?? null,
+        upstreamSource: metadata?.upstreamSource || metadata?.provider || "stock-media",
+        pageUrl: metadata?.pageUrl || url,
+        localFile: remoteFile,
+        metaFile: remoteMeta,
+        bytes: dl.bytes,
+      };
+
+      const existingIdx = catalog.samples.findIndex((s) => s.localFile === remoteFile || (metadata?.id && s.id === metadata.id));
+      if (existingIdx >= 0) {
+        catalog.samples[existingIdx] = entry;
+      } else {
+        catalog.samples.push(entry);
+      }
+      catalog.updatedAt = new Date().toISOString();
+      catalog.rootPath = remoteBase;
+      catalog.totalSamples = catalog.samples.length;
+
+      const writeCat = spawnSync(
+        "ssh",
+        ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", vault.sshHost, `cat > ${shellEscapeSingle(catalogRemote)}`],
+        {
+          input: JSON.stringify(catalog, null, 2) + "\n",
+          encoding: "utf8",
+        }
+      );
+      if (writeCat.status !== 0) {
+        throw new Error(`Failed updating remote catalog.json: ${writeCat.stderr || writeCat.stdout}`);
+      }
+
+      return {
+        persisted: true,
+        mode: "ssh",
+        sshHost: vault.sshHost,
+        remoteFile,
+        remoteMeta,
+        catalogPath: catalogRemote,
+        totalCatalogSamples: catalog.totalSamples,
+        bytes: dl.bytes,
+        entry,
+      };
+    } else {
+      // Local filesystem vault mode
+      const localBase = path.resolve(vault.localPath);
+      const targetDir = path.join(localBase, categorySlug);
+      fs.mkdirSync(targetDir, { recursive: true });
+      const destFile = path.join(targetDir, fileName);
+      fs.copyFileSync(dl.outputPath, destFile);
+      let destMeta = null;
+      if (dl.metaFilePath && metaFileName) {
+        destMeta = path.join(targetDir, metaFileName);
+        fs.copyFileSync(dl.metaFilePath, destMeta);
+      }
+
+      const catalogFile = path.join(localBase, "catalog.json");
+      let catalog = { updatedAt: "", rootPath: localBase.replace(/\\/g, "/"), totalSamples: 0, samples: [] };
+      if (fs.existsSync(catalogFile)) {
+        try {
+          catalog = JSON.parse(fs.readFileSync(catalogFile, "utf8"));
+        } catch (_) {}
+      }
+      if (!Array.isArray(catalog.samples)) catalog.samples = [];
+
+      const normDest = destFile.replace(/\\/g, "/");
+      const entry = {
+        id: metadata?.id || `audio:${fileName}`,
+        group: options.group || inferVaultGroup(categorySlug),
+        category: options.label || categorySlug.split("/").pop(),
+        slug: categorySlug,
+        title: metadata?.title || fileName,
+        author: metadata?.author || "Unknown",
+        license: metadata?.license || "Creative Commons",
+        licenseCode: metadata?.licenseCode || "cc",
+        duration: metadata?.duration ?? null,
+        upstreamSource: metadata?.upstreamSource || metadata?.provider || "stock-media",
+        pageUrl: metadata?.pageUrl || url,
+        localFile: normDest,
+        metaFile: destMeta ? destMeta.replace(/\\/g, "/") : null,
+        bytes: dl.bytes,
+      };
+
+      const existingIdx = catalog.samples.findIndex((s) => s.localFile === normDest || (metadata?.id && s.id === metadata.id));
+      if (existingIdx >= 0) catalog.samples[existingIdx] = entry;
+      else catalog.samples.push(entry);
+      catalog.updatedAt = new Date().toISOString();
+      catalog.totalSamples = catalog.samples.length;
+      fs.writeFileSync(catalogFile, JSON.stringify(catalog, null, 2) + "\n", "utf8");
+
+      return {
+        persisted: true,
+        mode: "local",
+        localFile: normDest,
+        metaFile: entry.metaFile,
+        catalogPath: catalogFile.replace(/\\/g, "/"),
+        totalCatalogSamples: catalog.totalSamples,
+        bytes: dl.bytes,
+        entry,
+      };
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 module.exports = {
   CACHE_FILE,
+  VAULT_CONFIG_FILE,
   loadProvidersConfig,
   readCachedKeys,
   writeCachedKeys,
+  readVaultConfig,
+  writeVaultConfig,
   resolveApiKeys,
   getProvidersStatus,
   pullKeysFrom1Password,
@@ -1670,4 +1914,5 @@ module.exports = {
   searchStockVideos,
   searchStockAudio,
   downloadStockMedia,
+  saveAudioToVault,
 };

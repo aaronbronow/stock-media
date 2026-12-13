@@ -12,11 +12,14 @@
 
 const {
   writeCachedKeys,
+  readVaultConfig,
+  writeVaultConfig,
   getProvidersStatus,
   searchStockImages,
   searchStockVideos,
   searchStockAudio,
   downloadStockMedia,
+  saveAudioToVault,
 } = require("./stock-core");
 
 const SERVER_INFO = {
@@ -303,6 +306,64 @@ const TOOLS = [
       required: ["provider", "apiKey"],
     },
   },
+  {
+    name: "save_audio_to_vault",
+    description:
+      "Persist an approved Creative Commons audio sample (plus its .meta.json attribution sidecar and catalog.json entry) directly into the user's configured Audio Vault (local path or remote SSH NAS like nas:/volume1/media/sounds).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        url: {
+          type: "string",
+          description: "Direct audio download URL from search_stock_audio.",
+        },
+        category: {
+          type: "string",
+          description:
+            "Target subfolder inside the audio vault (e.g. 'field-recordings/wind-trees', 'stems/synth-stabs', 'stems/ambient-piano', 'stems/scifi-tomorrowland', 'stems/industrial-beats', 'sfx').",
+        },
+        group: {
+          type: "string",
+          description: "Optional display group for catalog.json (inferred from category if omitted).",
+        },
+        label: {
+          type: "string",
+          description: "Optional human-readable category label for catalog.json.",
+        },
+        filename: {
+          type: "string",
+          description: "Optional override filename.",
+        },
+        metadata: {
+          type: "object",
+          description: "Result object from search_stock_audio to embed in .meta.json and catalog.json.",
+        },
+      },
+      required: ["url", "category"],
+    },
+  },
+  {
+    name: "configure_audio_vault",
+    description:
+      "Configure the default destination for save_audio_to_vault in ~/.gemini/cache/stock-media-vault.json (either an SSH host + remote path, or a local directory path).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sshHost: {
+          type: "string",
+          description: "SSH host alias from ~/.ssh/config (e.g. 'nas').",
+        },
+        remotePath: {
+          type: "string",
+          description: "Absolute remote path to the sounds vault on sshHost.",
+        },
+        localPath: {
+          type: "string",
+          description: "Local filesystem path to the sounds vault (alternative to sshHost + remotePath).",
+        },
+      },
+    },
+  },
 ];
 
 function sendMessage(msg) {
@@ -372,6 +433,14 @@ async function handleRequest(msg) {
           output = await downloadStockMedia(args);
         } else if (toolName === "get_stock_providers_status") {
           output = getProvidersStatus();
+          output.audio_vault = readVaultConfig();
+        } else if (toolName === "save_audio_to_vault") {
+          output = await saveAudioToVault(args);
+        } else if (toolName === "configure_audio_vault") {
+          output = {
+            action: "vault_configured",
+            vault: writeVaultConfig(args),
+          };
         } else if (toolName === "configure_stock_api_key") {
           const prov = String(args.provider || "").toLowerCase().trim();
           writeCachedKeys({ [prov]: String(args.apiKey || "").trim() });

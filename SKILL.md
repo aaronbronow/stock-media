@@ -42,6 +42,8 @@ Exposes standardized MCP tools:
 - `search_stock_videos`: Parallel search across Pexels Videos, Pixabay Videos, and Wikimedia Videos with `orientation` (`landscape`, `portrait`, `square`), `size` (`large` 4K, `medium` 1080p, `small` 720p), `minDuration`, and `maxDuration` filters.
 - `search_stock_audio`: Parallel search for Creative Commons (`commercial` = CC0/PDM/CC-BY, or `cc0` only) audio samples, field recordings, foley, synth stabs, arps, and stems across Openverse Audio (Freesound + Wikimedia Audio + Jamendo + ccMixter), Wikimedia Commons Audio, and Freesound API v2 with `minDuration`, `maxDuration`, `category`, and `length` filters.
 - `download_stock_media`: Streams any photo, vector, video, or audio clip directly to disk, automatically triggers Unsplash's `/photos/:id/download` tracking endpoint when `unsplashDownloadLocation` is provided, and optionally writes a `.meta.json` attribution sidecar.
+- `save_audio_to_vault`: Persists an approved audio pick (+ `.meta.json` sidecar + `catalog.json` upsert) directly into the user's configured Audio Vault (local directory or remote SSH NAS stored in `~/.gemini/cache/stock-media-vault.json`).
+- `configure_audio_vault`: Configures the default local or SSH NAS target for `save_audio_to_vault`.
 - `get_stock_providers_status`: Inspects which providers are active in Env or `~/.gemini/cache/stock-media-keys.json`.
 - `configure_stock_api_key`: Saves an API key for `unsplash`, `pexels`, `pixabay`, or `freepik` directly to `~/.gemini/cache/stock-media-keys.json`.
 
@@ -116,6 +118,16 @@ node "~/.gemini/config/skills/stock-media/scripts/stock-cli.js" search-audio `
   --query "synth stab|arp sci fi" `
   --license cc0 `
   --max-duration 20
+
+# Configure default audio vault persistence target (SSH NAS or local path)
+node "~/.gemini/config/skills/stock-media/scripts/stock-cli.js" set-vault `
+  --ssh nas `
+  --path "/volume1/media/sounds"
+
+# Persist an approved pick directly to the vault + auto-update catalog.json
+node "~/.gemini/config/skills/stock-media/scripts/stock-cli.js" save-audio `
+  --url "<downloadUrl>" `
+  --category "stems/scifi-tomorrowland"
 ```
 
 ### E. Download Photos, Videos, or Audio (with Optional Attribution Sidecar)

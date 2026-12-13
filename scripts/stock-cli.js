@@ -9,6 +9,8 @@
 const path = require("path");
 const {
   writeCachedKeys,
+  readVaultConfig,
+  writeVaultConfig,
   getProvidersStatus,
   pullKeysFrom1Password,
   syncKeysTo1Password,
@@ -16,6 +18,7 @@ const {
   searchStockVideos,
   searchStockAudio,
   downloadStockMedia,
+  saveAudioToVault,
 } = require("./stock-core");
 
 function parseArgs(argv) {
@@ -45,6 +48,11 @@ function parseArgs(argv) {
     key: null,
     index: 0,
     mediaType: "image",
+    sshHost: null,
+    remotePath: null,
+    localPath: null,
+    group: null,
+    label: null,
   };
 
   const positional = [];
@@ -98,6 +106,16 @@ function parseArgs(argv) {
       args.saveMetadata = true;
     } else if (arg === "--index" || arg === "-i") {
       args.index = parseInt(argv[++i], 10);
+    } else if (arg === "--ssh") {
+      args.sshHost = argv[++i];
+    } else if (arg === "--path" || arg === "--remote-path") {
+      args.remotePath = argv[++i];
+    } else if (arg === "--local" || arg === "--local-path") {
+      args.localPath = argv[++i];
+    } else if (arg === "--group") {
+      args.group = argv[++i];
+    } else if (arg === "--label") {
+      args.label = argv[++i];
     } else if (!arg.startsWith("-")) {
       positional.push(arg);
     }
@@ -120,7 +138,58 @@ async function main() {
     switch (args.command) {
       case "status": {
         const res = getProvidersStatus();
+        res.audio_vault = readVaultConfig();
         console.log(JSON.stringify(res, null, 2));
+        break;
+      }
+
+      case "set-vault": {
+        if (!args.localPath && (!args.sshHost || !args.remotePath)) {
+          throw new Error(
+            "Usage: stock-cli.js set-vault --ssh <host> --path <remote_sounds_path>  OR  --local <local_sounds_path>"
+          );
+        }
+        const saved = writeVaultConfig({
+          sshHost: args.sshHost,
+          remotePath: args.remotePath,
+          localPath: args.localPath,
+        });
+        console.log(JSON.stringify({ action: "vault_configured", vault: saved }, null, 2));
+        break;
+      }
+
+      case "vault-status": {
+        console.log(JSON.stringify({ vault: readVaultConfig() }, null, 2));
+        break;
+      }
+
+      case "save-audio": {
+        let picked = null;
+        if (!args.url && args.query) {
+          const searchRes = await searchStockAudio({
+            query: args.query,
+            providers: args.providers,
+            license: args.license,
+            category: "all",
+            length: args.length,
+            minDuration: args.minDuration,
+            maxDuration: args.maxDuration,
+            perPage: Math.max(args.index + 1, 5),
+          });
+          if (!searchRes.results || searchRes.results.length === 0) {
+            throw new Error(`No audio results found for query '${args.query}'.`);
+          }
+          picked = searchRes.results[Math.min(args.index, searchRes.results.length - 1)];
+        }
+        const saved = await saveAudioToVault({
+          url: args.url || picked?.downloadUrl,
+          category: args.category && args.category !== "all" ? args.category : "stems/misc",
+          group: args.group,
+          label: args.label,
+          filename: args.filename,
+          metadata: picked,
+        });
+        console.log(JSON.stringify(saved, null, 2));
         break;
       }
 
@@ -275,7 +344,7 @@ async function main() {
             {
               error: "invalid_command",
               message:
-                "Valid commands: status, set-key, pull-from-op, sync-to-op, search-images, search-videos, search-audio, download",
+                "Valid commands: status, set-key, set-vault, vault-status, pull-from-op, sync-to-op, search-images, search-videos, search-audio, save-audio, download",
             },
             null,
             2
