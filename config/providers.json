@@ -1,0 +1,77 @@
+{
+  "vault": "dev",
+  "op_item_title": "stock media api keys",
+  "cache_file": "~/.gemini/cache/stock-media-keys.json",
+  "providers": {
+    "unsplash": {
+      "name": "Unsplash",
+      "env_key": "UNSPLASH_ACCESS_KEY",
+      "op_field": "unsplash_access_key",
+      "requires_key": true,
+      "supports": ["photo"],
+      "signup_url": "https://unsplash.com/oauth/applications",
+      "license": "Unsplash License (Free for commercial and non-commercial use; attribution appreciated)",
+      "description": "High-quality, artistic, editorial, and modern photography."
+    },
+    "pexels": {
+      "name": "Pexels",
+      "env_key": "PEXELS_API_KEY",
+      "op_field": "pexels_api_key",
+      "requires_key": true,
+      "supports": ["photo", "video"],
+      "signup_url": "https://www.pexels.com/api/key/",
+      "license": "Pexels License (Free for commercial and personal use; no attribution required)",
+      "description": "Free stock photos and HD/4K horizontal & vertical loop videos."
+    },
+    "pixabay": {
+      "name": "Pixabay",
+      "env_key": "PIXABAY_API_KEY",
+      "op_field": "pixabay_api_key",
+      "requires_key": true,
+      "supports": ["photo", "illustration", "vector", "video"],
+      "signup_url": "https://pixabay.com/api/docs/",
+      "license": "Pixabay Content License (Free for commercial and non-commercial use)",
+      "description": "Massive library of photos, illustrations, vector graphics, and video clips."
+    },
+    "freepik": {
+      "name": "Freepik",
+      "env_key": "FREEPIK_API_KEY",
+      "op_field": "freepik_api_key",
+      "requires_key": true,
+      "supports": ["photo", "vector", "psd"],
+      "signup_url": "https://www.freepik.com/api",
+      "license": "Freepik License (Attribution required for free tier)",
+      "description": "Vectors, illustrations, photos, and design templates."
+    },
+    "openverse": {
+      "name": "Openverse",
+      "env_key": null,
+      "op_field": null,
+      "requires_key": false,
+      "supports": ["photo", "audio"],
+      "signup_url": "https://api.openverse.org/v1/",
+      "license": "CC0 / Public Domain / CC-BY (per item)",
+      "description": "Keyless open-access search engine across 800M+ Creative Commons and Public Domain images and audio (Freesound, Wikimedia Audio, Jamendo, ccMixter)."
+    },
+    "wikimedia": {
+      "name": "Wikimedia Commons",
+      "env_key": null,
+      "op_field": null,
+      "requires_key": false,
+      "supports": ["photo", "vector", "video", "audio"],
+      "signup_url": "https://commons.wikimedia.org/w/api.php",
+      "license": "CC0 / Public Domain / CC-BY-SA (per item)",
+      "description": "Keyless repository of free-use photographs, SVG vectors, video clips, and OGG/WAV/FLAC field recordings."
+    },
+    "freesound": {
+      "name": "Freesound",
+      "env_key": "FREESOUND_API_KEY",
+      "op_field": "freesound_api_key",
+      "requires_key": true,
+      "supports": ["audio"],
+      "signup_url": "https://freesound.org/apiv2/apply/",
+      "license": "CC0 / CC-BY (per item, filterable)",
+      "description": "Premier Creative Commons sound effects, field recordings, synth stabs, foley, and stem/sample library."
+    }
+  }
+}

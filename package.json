@@ -1,0 +1,31 @@
+{
+  "name": "stock-media",
+  "version": "1.1.0",
+  "description": "Zero-dependency unified stock photo, vector, video, and Creative Commons audio search CLI, MCP server, and Agent Skill (Openverse, Wikimedia Commons, Freesound, Unsplash, Pexels, Pixabay, Freepik).",
+  "license": "MIT",
+  "author": "Aaron Bronow",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aaronbronow/stock-media.git"
+  },
+  "bin": {
+    "stock-media": "./scripts/stock-cli.js",
+    "stock-media-mcp": "./scripts/stock-mcp-server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "mcp",
+    "agent-skill",
+    "stock-media",
+    "creative-commons",
+    "openverse",
+    "freesound",
+    "wikimedia",
+    "unsplash",
+    "pexels",
+    "pixabay",
+    "audio-samples"
+  ]
+}
